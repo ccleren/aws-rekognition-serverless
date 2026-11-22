@@ -1,14 +1,23 @@
-# aws-rekognition-serverless — Vision Lab
+# 🔍 AWS Rekognition Serverless — Vision Lab
 
-Aplicación web que analiza **imágenes y vídeos cortos con Amazon Rekognition** sobre una arquitectura **serverless y orientada a eventos** en AWS. El usuario sube un archivo y recibe las etiquetas detectadas (objetos, escenas, actividades) con su confianza; en imagen, las cajas de cada objeto; en vídeo, el instante en que aparece cada etiqueta.
+[![AWS](https://img.shields.io/badge/AWS-Serverless-FF9900)](https://aws.amazon.com/serverless/)
+[![Amazon Rekognition](https://img.shields.io/badge/Amazon-Rekognition-527FFF)](https://aws.amazon.com/rekognition/)
+[![Terraform](https://img.shields.io/badge/Terraform-1.17-7B42BC?logo=terraform&logoColor=white)](infrastructure/README.md)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](backend/)
+[![JavaScript](https://img.shields.io/badge/JavaScript-ES%20modules-F7DF1E?logo=javascript&logoColor=black)](frontend/)
+[![Security](https://img.shields.io/badge/Security-OIDC%20%C2%B7%20OAC%20%C2%B7%20CSP-2E7D32)](infrastructure/README.md)
+[![CI/CD](https://github.com/ccleren/aws-rekognition-serverless/actions/workflows/deploy.yml/badge.svg)](https://github.com/ccleren/aws-rekognition-serverless/actions/workflows/deploy.yml)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-Se usan los modelos ya entrenados de Rekognition: **no se entrena ningún modelo**. Todo se despliega con **Terraform** y **GitHub Actions** (OIDC, sin claves estáticas).
+Aplicación web que analiza **imágenes y vídeos cortos con Amazon Rekognition** sobre una arquitectura **serverless y orientada a eventos** en AWS. Subes un archivo y recibes las etiquetas detectadas (objetos, escenas, actividades) con su confianza: en imagen, con la caja de cada objeto; en vídeo, con el instante en que aparece cada etiqueta.
 
-> "Vision Lab" es el nombre de la "empresa". Se cambia en un único sitio (variable `app_name` de Terraform, que llega al frontend vía `config.js`).
+Se usan los modelos ya entrenados de Rekognition (**no se entrena ningún modelo**) y todo se despliega con **Terraform** y **GitHub Actions** (OIDC, sin claves estáticas).
 
-**Servicios:** API Gateway (HTTP API) · Lambda (Python 3.12) · S3 · SNS · Rekognition · IAM · CloudFront · CloudWatch Logs.
+> "Vision Lab" es el nombre de la "empresa". Se cambia en un único sitio: la variable `app_name` de Terraform, que llega al frontend vía `config.js`.
 
-## Demo
+---
+
+## 🎬 Demo
 
 Grabada sobre un despliegue real en AWS (ya destruido). Etiquetas, cajas y tiempos son los que devolvió Rekognition.
 
@@ -31,23 +40,22 @@ Grabada sobre un despliegue real en AWS (ya destruido). Etiquetas, cajas y tiemp
 
 ---
 
-## Índice
+## 📦 Qué incluye
 
-1. [Arquitectura](#arquitectura)
-2. [Contrato de la API y de los resultados](#contrato-de-la-api-y-de-los-resultados)
-3. [Seguridad](#seguridad)
-4. [Frontend](#frontend)
-5. [Estructura del repositorio](#estructura-del-repositorio)
-6. [Despliegue](#despliegue)
-7. [Variables y salidas](#variables-y-salidas)
-8. [Límites conocidos](#límites-conocidos)
-9. [Coste](#coste)
-10. [Decisiones de diseño](#decisiones-de-diseño)
-11. [Origen del proyecto](#origen-del-proyecto)
+- ⚡ **Backend serverless** — tres Lambdas en Python 3.12 (Upload, Process y Video Result) conectadas por eventos de S3 y SNS.
+- 🧠 **Amazon Rekognition** — `DetectLabels` para imagen y `StartLabelDetection` asíncrono para vídeo, con paginación completa y agregación por etiqueta.
+- ☁️ **Infraestructura Terraform modular** — `storage`, `lambda-function`, `rekognition-sns`, `api-gateway` y `cloudfront`.
+- 🔐 **Seguridad por defecto** — buckets privados con OAC, IAM de mínimo privilegio, CSP estricta, throttling y borrado automático de datos a las 24 h.
+- 🖥️ **Frontend sin dependencias** — HTML, CSS y JS (módulos ES); cajas sobre la imagen, línea de tiempo en vídeo, informe PDF, modo oscuro y accesibilidad.
+- 🔁 **CI/CD con GitHub Actions + OIDC** — fmt/validate, tests y reglas del frontend en cada PR; plan → aprobación → apply en `main`, sin credenciales estáticas.
+- 🧩 **Bootstrap del backend remoto** — estado en S3 con bloqueo nativo (`use_lockfile`), proveedor OIDC y rol de despliegue acotado.
+- 🧪 **Tests con pytest** — lógica pura y handlers con dobles de AWS, sin red ni credenciales.
+- 🤖 **Dependabot** para GitHub Actions, providers de Terraform y pip.
+- 🧭 **Guía manual paso a paso** ([GUIA-manual-referencia.md](GUIA-manual-referencia.md)) — la misma arquitectura montada a mano con la consola y el CLI, para entender qué hace cada recurso.
 
 ---
 
-## Arquitectura
+## 🗺️ Arquitectura
 
 ```
 Usuario ──► CloudFront (https://<id>.cloudfront.net)
@@ -66,7 +74,18 @@ S3 datos: input/ ──(evento ObjectCreated, prefijo input/)──► Lambda Pr
 Frontend: consulta periódicamente /output/<id>.json o /output-video/<id>.json
 ```
 
-**Flujo**
+| Servicio | Función |
+|---|---|
+| 🚀 **CloudFront** | Único punto de entrada: sirve la web y los resultados desde dos buckets privados con OAC; HTTPS y cabeceras de seguridad |
+| 🚪 **API Gateway (HTTP API)** | `POST /upload` hacia la Lambda Upload, con CORS limitado, throttling y access logs |
+| ⚡ **Lambda** | **Upload** valida y guarda; **Process** lanza el análisis; **Video Result** recoge el resultado del vídeo |
+| 🪣 **S3** | Bucket `frontend` (la web) y bucket `data` (`input/`, `output/`, `output-video/`) con expiración a 1 día |
+| 🧠 **Rekognition** | Detección de etiquetas en imagen (síncrona) y en vídeo (asíncrona) |
+| 📣 **SNS** | Aviso de Rekognition al terminar un vídeo, que activa Video Result |
+| 🔑 **IAM** | Un rol por función y un rol de servicio para que Rekognition publique en SNS |
+| 📊 **CloudWatch Logs** | Logs en JSON de las Lambdas y del API, con retención de 14 días |
+
+### Flujo
 
 1. El navegador carga la web desde CloudFront. Los dos buckets son privados; CloudFront los lee con **Origin Access Control (OAC)**.
 2. El archivo se envía en binario a `POST /upload`. **Upload** valida tamaño y tipo **por la firma del archivo** (no por el `Content-Type`) y lo guarda en `input/upload-<uuid>.<ext>`.
@@ -74,15 +93,52 @@ Frontend: consulta periódicamente /output/<id>.json o /output-video/<id>.json
    - **Imagen** → `DetectLabels` (síncrono) → `output/<id>.json`.
    - **Vídeo** → `StartLabelDetection` (asíncrono, idempotente con `ClientRequestToken`). Process no espera.
 4. Cuando Rekognition termina el vídeo publica en **SNS**, que activa **Video Result**: pagina todos los resultados, los agrega por etiqueta y escribe `output-video/<id>.json`.
-5. El frontend consulta el resultado por CloudFront con **polling con retroceso** (1 s → 4 s) hasta que existe o se agota el tiempo.
+5. El frontend consulta el resultado por CloudFront con **polling con retroceso** (1 s → 4 s) hasta que existe.
 
-**Por qué no hay bucles:** la notificación de S3 solo se dispara para `input/`, y las Lambdas escriben en `output/` y `output-video/`. Process además comprueba el prefijo en el código (defensa en profundidad).
-
-**Por qué CORS:** el navegador llama al API (`*.execute-api.*`) desde el dominio de CloudFront, que es otro origen. El CORS del API se limita a ese dominio.
+> **Por qué no hay bucles:** la notificación de S3 solo se dispara para `input/`, y las Lambdas escriben en `output/` y `output-video/`. Process además comprueba el prefijo en el código (defensa en profundidad).
+>
+> **Por qué CORS:** el navegador llama al API (`*.execute-api.*`) desde el dominio de CloudFront, que es otro origen. El CORS del API se limita a ese dominio.
 
 ---
 
-## Contrato de la API y de los resultados
+## 🛡️ Seguridad por defecto
+
+- 🪣 **S3 privado:** bloqueo de acceso público completo, cifrado SSE-S3, TLS obligatorio y lectura solo a través de CloudFront con OAC. `input/` nunca se expone.
+- 🔐 **CloudFront:** HTTP → HTTPS, HSTS, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` y una **CSP estricta**.
+- 🔑 **IAM de mínimo privilegio:** un rol por Lambda, sin políticas `*FullAccess`, y `iam:PassRole` limitado a un único rol y servicio.
+- 🧾 **Validación por firma:** solo JPEG, PNG y MP4 reales, con un tope de 4 MiB. Lo demás se rechaza con 400 y no se guarda.
+- 🚦 **Control de coste:** throttling en el API, concurrencia limitable e idempotencia en Rekognition Video.
+- 🗑️ **Datos efímeros:** archivos y resultados expiran a las 24 h.
+- 🙈 **Cero secretos en el repo:** `config.js` lo genera Terraform y no se versiona; GitHub Actions entra en AWS por OIDC.
+
+| Riesgo | Control |
+|---|---|
+| Lectura de archivos subidos | `input/` nunca se expone; buckets privados con bloqueo total; expiración a 1 día |
+| Abuso de coste del endpoint público | Throttling en API Gateway, concurrencia limitable, tope de 4 MiB, validación por firma |
+| Escalada por credenciales amplias | Un rol por función, sin políticas `*FullAccess`, `iam:PassRole` condicionado al servicio |
+| Suplantación de Rekognition/S3 (*confused deputy*) | `source_account` / `aws:SourceArn` en confianzas y permisos de invocación |
+| XSS / inyección en el frontend | CSP estricta, sin CDN, `textContent`, sin estilos en línea |
+| Fuga de secretos o endpoints | `config.js` generado por Terraform y no versionado; la app no tiene secretos |
+| Reintentos que duplican coste | `ClientRequestToken` en Rekognition Video |
+| Tráfico sin cifrar hacia S3 | Políticas de bucket que deniegan `aws:SecureTransport = false` |
+
+<details>
+<summary>Permisos de IAM por función</summary>
+
+| Rol | Permisos |
+|---|---|
+| `upload` | logs propios; `s3:PutObject` en `data/input/*` |
+| `process` | logs propios; `s3:GetObject` en `input/*`; `s3:PutObject` en `output/*` y `output-video/*`; `rekognition:DetectLabels`, `rekognition:StartLabelDetection`; `iam:PassRole` solo sobre el rol de Rekognition |
+| `video-result` | logs propios; `rekognition:GetLabelDetection`; `s3:PutObject` en `output-video/*` |
+| `rekognition-sns` | `sns:Publish` en el topic de finalización |
+
+Las acciones de Rekognition usadas no admiten permisos a nivel de recurso, por eso llevan `Resource: "*"`.
+
+</details>
+
+---
+
+## 📡 Contrato de la API y de los resultados
 
 El frontend no interpreta mensajes de texto: todo es JSON con un campo de estado o de error explícito.
 
@@ -144,33 +200,7 @@ Todos los resultados se escriben con `Content-Type: application/json` y `Cache-C
 
 ---
 
-## Seguridad
-
-| Riesgo | Control |
-|---|---|
-| Lectura de archivos subidos | `input/` nunca se expone; buckets privados con bloqueo total; expiración a 1 día |
-| Abuso de coste del endpoint público | Throttling en API Gateway, concurrencia limitable, tope de 4 MiB, validación por firma |
-| Escalada por credenciales amplias | Un rol por función, sin políticas `*FullAccess`, `iam:PassRole` condicionado al servicio |
-| Suplantación de Rekognition/S3 (*confused deputy*) | `source_account` / `aws:SourceArn` en confianzas y permisos de invocación |
-| XSS / inyección en el frontend | CSP estricta, sin CDN, `textContent`, sin estilos en línea |
-| Fuga de secretos o endpoints | `config.js` generado por Terraform y no versionado; la app no tiene secretos |
-| Reintentos que duplican coste | `ClientRequestToken` en Rekognition Video |
-| Tráfico sin cifrar hacia S3 | Políticas de bucket que deniegan `aws:SecureTransport = false` |
-
-IAM por función:
-
-| Rol | Permisos |
-|---|---|
-| `upload` | logs propios; `s3:PutObject` en `data/input/*` |
-| `process` | logs propios; `s3:GetObject` en `input/*`; `s3:PutObject` en `output/*` y `output-video/*`; `rekognition:DetectLabels`, `rekognition:StartLabelDetection`; `iam:PassRole` solo sobre el rol de Rekognition |
-| `video-result` | logs propios; `rekognition:GetLabelDetection`; `s3:PutObject` en `output-video/*` |
-| `rekognition-sns` | `sns:Publish` en el topic de finalización |
-
-Las acciones de Rekognition usadas no admiten permisos a nivel de recurso, por eso llevan `Resource: "*"`.
-
----
-
-## Frontend
+## 🖥️ Frontend
 
 HTML + CSS + JavaScript (módulos ES), sin framework, sin bundler y sin dependencias en tiempo de ejecución salvo **jsPDF 4.2.1 autoalojado** en `frontend/vendor/jspdf/` (versión, hashes y licencia en su [README](frontend/vendor/jspdf/README.md)), que se carga solo al exportar el informe. Tipografía del sistema y ningún recurso externo, de modo que funciona con la CSP estricta de CloudFront.
 
@@ -192,33 +222,32 @@ Las capturas de referencia del diseño están en [`docs/design/`](docs/design/).
 
 ---
 
-## Estructura del repositorio
+## 📁 Estructura del repositorio
 
 ```
 aws-rekognition-serverless/
-├── README.md
-├── GUIA-manual-referencia.md      # montaje manual (consola + CLI), material educativo
-├── infrastructure/
-│   ├── README.md
-│   ├── bootstrap/                 # bucket de estado + proveedor OIDC de GitHub + rol de despliegue
-│   ├── environments/prod/         # conexión de módulos, backend, config.js.tftpl
+├── infrastructure/              # Terraform: bootstrap, entorno prod y módulos
+│   ├── bootstrap/               # bucket de estado + proveedor OIDC de GitHub + rol de despliegue
+│   ├── environments/prod/       # conexión de módulos, backend, config.js.tftpl
 │   └── modules/
-│       ├── storage/               # buckets data + frontend, políticas, ciclo de vida
-│       ├── lambda-function/       # rol, políticas, log group, función y empaquetado
-│       ├── rekognition-sns/       # topic, rol de Rekognition, suscripción
-│       ├── api-gateway/
-│       └── cloudfront/
-├── backend/                       # upload/, process/, video_result/ (handler.py)
-├── tests/                         # pytest: lógica pura y handlers con dobles de AWS
-├── requirements-dev.txt           # boto3 + pytest, solo para tests
-├── pytest.ini
-├── frontend/                      # HTML + CSS + JS (módulos ES), sin dependencias salvo jsPDF autoalojado
-├── samples/                       # archivos de prueba propios o CC0
-├── docs/design/                   # maqueta de referencia del diseño
-├── docs/demo/                     # GIF de la demo y captura en modo oscuro
+│       ├── storage/             # buckets data + frontend, políticas, ciclo de vida
+│       ├── lambda-function/     # rol, políticas, log group, función y empaquetado
+│       ├── rekognition-sns/     # topic, rol de Rekognition, suscripción
+│       ├── api-gateway/         # HTTP API, CORS, throttling, access logs
+│       └── cloudfront/          # distribución, OAC, cabeceras de seguridad
+├── backend/                     # upload/, process/, video_result/ (handler.py)
+├── tests/                       # pytest: lógica pura y handlers con dobles de AWS
+├── frontend/                    # HTML + CSS + JS, sin dependencias salvo jsPDF autoalojado
+├── samples/                     # archivos de prueba propios o CC0
+├── docs/
+│   ├── demo/                    # GIF de la demo y captura en modo oscuro
+│   └── design/                  # maqueta de referencia del diseño
 ├── .github/
-│   ├── workflows/                 # ci.yml (PR) y deploy.yml (main)
-│   └── dependabot.yml             # actualizaciones mensuales de acciones, providers y pip
+│   ├── workflows/               # ci.yml (PR) y deploy.yml (main)
+│   └── dependabot.yml           # actualizaciones mensuales de acciones, providers y pip
+├── GUIA-manual-referencia.md    # montaje manual (consola + CLI), material educativo
+├── requirements-dev.txt         # boto3 + pytest, solo para tests
+├── pytest.ini
 └── LICENSE
 ```
 
@@ -226,17 +255,9 @@ Las Lambdas solo dependen de `boto3` (incluido en el runtime), así que no hay c
 
 Cada `handler.py` separa la **lógica pura** (detección de tipo por firma, parseo de claves, normalización de DetectLabels, agregación de etiquetas de vídeo, clasificación de errores) de las llamadas a AWS, que se hacen con clientes creados bajo demanda. Así los tests cargan los handlers y sustituyen los clientes por dobles en memoria, sin credenciales ni red.
 
-### Tests
-
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt      # Windows: .venv\Scripts\pip
-.venv/bin/python -m pytest
-```
-
 ---
 
-## Despliegue
+## 🚀 Cómo desplegar
 
 El método de despliegue es **Terraform + GitHub Actions**. La [guía manual](GUIA-manual-referencia.md) explica cómo montar lo mismo a mano, pero solo como material de aprendizaje.
 
@@ -269,7 +290,10 @@ Si la cuenta ya tiene el proveedor OIDC de GitHub (solo puede haber uno por cuen
 
 Los pull requests, otras ramas y los forks no pueden asumirlo; el CI de PR no necesita AWS.
 
-**Permisos del rol de despliegue.** Son amplios porque el despliegue crea roles de IAM, Lambdas, buckets y una distribución. Se han acotado así:
+<details>
+<summary>Permisos del rol de despliegue y cómo endurecerlos</summary>
+
+Son amplios porque el despliegue crea roles de IAM, Lambdas, buckets y una distribución. Se han acotado así:
 
 | Servicio | Alcance |
 |---|---|
@@ -279,6 +303,8 @@ Los pull requests, otras ramas y los forks no pueden asumirlo; el CI de PR no ne
 | API Gateway, CloudFront | A nivel de servicio (sus ARN no contienen el nombre, no se pueden acotar por prefijo) |
 
 > **Úsalo solo en una cuenta de pruebas.** Quien pueda crear roles y Lambdas puede, en la práctica, escalar privilegios (crear un rol `<project_name>-x` con más permisos y ejecutarlo en una Lambda). Para endurecerlo en una cuenta compartida: añade un **permissions boundary** obligatorio (condición `iam:PermissionsBoundary` en `iam:CreateRole` y el boundary en los roles del módulo `lambda-function`), separa un rol de solo lectura para `plan`, y restringe CloudFront y API Gateway con etiquetas (`aws:ResourceTag/Project`).
+
+</details>
 
 ### 2. Configurar el repositorio en GitHub
 
@@ -342,7 +368,17 @@ Los buckets tienen `force_destroy = true` y los log groups están gestionados po
 
 ---
 
-## Variables y salidas
+## 🧪 Tests
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt      # Windows: .venv\Scripts\pip
+.venv/bin/python -m pytest
+```
+
+---
+
+## ⚙️ Variables y salidas
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
@@ -362,7 +398,8 @@ Los buckets tienen `force_destroy = true` y los log groups están gestionados po
 
 Ninguna variable es sensible. **Salidas:** `site_url`, `api_endpoint`, `frontend_bucket`, `data_bucket`, `distribution_id`.
 
-### `config.js`
+<details>
+<summary>Contenido de <code>config.js</code></summary>
 
 Terraform lo genera con `templatefile` + `jsonencode` y lo sube al bucket `frontend` con `Cache-Control: no-cache`. No se versiona y el pipeline lo excluye del `sync`. Contenido (valores de ejemplo):
 
@@ -381,9 +418,11 @@ window.APP_CONFIG = Object.freeze({
 });
 ```
 
+</details>
+
 ---
 
-## Límites conocidos
+## ⚠️ Límites conocidos
 
 - **Tamaño máximo ≈ 4 MiB.** HTTP API admite 10 MB y Lambda síncrona 6 MB; con el cuerpo en base64 el techo práctico es ≈ 4,5 MB. Para archivos mayores, la mejora es la subida directa a S3 con URL prefirmada (fuera de alcance).
 - **Vídeo solo H.264** en MP4. Otros códecs (HEVC de algunos móviles, VP9, AV1) terminan en `unsupported_video_codec`. No hay compresión ni transcodificación en el navegador.
@@ -391,12 +430,12 @@ window.APP_CONFIG = Object.freeze({
 - **Sin dominio propio**: se usa `*.cloudfront.net`. Con el certificado por defecto de CloudFront **no se puede forzar TLS 1.2 como mínimo**; eso requiere dominio propio + ACM.
 - **Concurrencia reservada desactivada por defecto.** Las cuentas nuevas tienen una cuota de concurrencia baja y AWS puede rechazar la reserva; actívala con `process_reserved_concurrency` si tu cuota lo permite.
 - **Expiración a 1 día** (granularidad mínima de S3; el borrado efectivo puede tardar hasta ~48 h). No hay historial de análisis.
-- **Latencia del vídeo:** la cola de Rekognition Video manda más que la duración del vídeo. En las pruebas reales, vídeos de 5–10 s tardaron entre 3,5 y 8 minutos. El frontend espera 15 minutos y después ofrece seguir esperando.
+- **Latencia del vídeo:** la cola de Rekognition Video manda más que la duración del vídeo. En las pruebas reales, vídeos de 5–10 s tardaron entre 1 y 8 minutos. El frontend espera 15 minutos y después ofrece seguir esperando.
 - Solo detección de etiquetas: rostros, texto, moderación y modelos personalizados quedan fuera.
 
 ---
 
-## Coste
+## 💰 Coste
 
 Precios orientativos de `us-east-1` (consulta las páginas de precios oficiales antes de desplegar):
 
@@ -411,26 +450,32 @@ Precios orientativos de `us-east-1` (consulta las páginas de precios oficiales 
 
 Con un uso de demostración (unas decenas de análisis al mes) el coste es de **céntimos al mes**. El riesgo real es el abuso del endpoint público, que acotan el throttling (5 req/s, ráfaga 10), el tope de tamaño y la concurrencia.
 
-**Recomendación:** crea un **AWS Budget** con alerta por correo (p. ej. 5 USD/mes) en la cuenta de pruebas. No se incluye en Terraform.
+> **Recomendación:** crea un **AWS Budget** con alerta por correo (p. ej. 5 USD/mes) en la cuenta de pruebas. No se incluye en Terraform.
 
 ---
 
-## Decisiones de diseño
+## 🧠 Decisiones de diseño
 
-Puntos que la especificación del proyecto dejaba abiertos y cómo se han resuelto.
+Puntos que la especificación del proyecto dejaba abiertos y cómo se han resuelto. Los dos primeros salen de medir el despliegue real.
 
 | Tema | Decisión | Motivo |
 |---|---|---|
-| Esquema JSON | El de la especificación, sin cambios (ver [contrato](#contrato-de-la-api-y-de-los-resultados)) | Cubre lo que necesita el frontend y es fácil de probar |
-| Throttling del API | 5 req/s, ráfaga 10 (configurable) | Suficiente para una demo; limita el gasto en Rekognition |
 | `max_labels` | **25** por defecto (la especificación proponía 10) | Medido en el despliegue de prueba: con 10, una foto de exterior devolvió solo etiquetas de escena al 100 % (Grass, Tree, Park…) y los objetos con caja quedaron fuera. Rekognition cobra por imagen, no por etiqueta: subirlo no cuesta más |
-| Espera del vídeo | **15 min** por defecto (la especificación proponía 6) y, si se agota, estado "sigue en curso" con **Seguir esperando** en lugar de error | Medido: vídeos de 5–10 s tardaron entre 3,5 y 8 min por la cola de Rekognition Video. Con 6 min, un análisis correcto se mostraba como fallido |
+| Espera del vídeo | **15 min** por defecto (la especificación proponía 6) y, si se agota, estado "sigue en curso" con **Seguir esperando** en lugar de error | Medido: vídeos de 5–10 s tardaron entre 1 y 8 min por la cola de Rekognition Video. Con 6 min, un análisis correcto se mostraba como fallido |
+
+<details>
+<summary>Ver todas las decisiones (backend, Terraform, frontend y CI/CD)</summary>
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Esquema JSON | El de la especificación, sin cambios (ver *Contrato de la API*) | Cubre lo que necesita el frontend y es fácil de probar |
+| Throttling del API | 5 req/s, ráfaga 10 (configurable) | Suficiente para una demo; limita el gasto en Rekognition |
 | Backend de estado | Configuración parcial: el nombre del bucket se pasa en `terraform init -backend-config` | Ningún nombre ligado a una cuenta real queda en el repo |
 | Estado del bootstrap | Local (no versionado) | Es quien crea el backend remoto |
 | Variables de GitHub | `AWS_DEPLOY_ROLE_ARN`, `TF_STATE_BUCKET`, `AWS_REGION` como *variables*, no *secrets* | No son credenciales; OIDC elimina las claves |
 | Nombre de la app | Variable `app_name` → `config.js` → interfaz y PDF | Cambiarlo en un solo sitio |
 | Muestras | Solo archivos propios o CC0, con licencia anotada en `samples/README.md` | Repo público sin problemas de derechos |
-| Versiones de Terraform/providers | `required_version = ">= 1.10, < 2.0"`; AWS `~> 6.71`, random `~> 3.9`; versiones exactas en los `.terraform.lock.hcl` (con hashes de Linux, Windows y macOS) | 1.10 es el mínimo para `use_lockfile`; el lock file fija lo instalado y funciona en CI y en local |
+| Versiones de Terraform/providers | `required_version = ">= 1.10, < 2.0"`; AWS `~> 6.71`, random `~> 3.9`; versiones exactas en los `.terraform.lock.hcl` | 1.10 es el mínimo para `use_lockfile`; el lock file fija lo instalado y funciona en CI y en local |
 | Proveedor OIDC | Sin `thumbprint_list` y con opción de reutilizar uno existente | AWS valida los tokens de GitHub con su propia CA; solo puede haber un proveedor por URL y cuenta |
 | Rol de despliegue | Política en línea acotada por servicio y prefijo, no `AdministratorAccess` | Mínimo razonable sin complicar el bootstrap; límites y endurecimiento documentados |
 | Bucket de estado | Versionado, versiones antiguas expiran a 90 días, `force_destroy = false` | Recuperar estados anteriores sin acumular coste; evitar borrados accidentales |
@@ -455,12 +500,13 @@ Puntos que la especificación del proyecto dejaba abiertos y cómo se han resuel
 | Identidad visual | Fondo cálido claro (`#f3f2ed`) con tarjetas blancas y un único acento verde azulado (`#0d6b61`; `#4fb8a9` en oscuro). Logo propio en SVG (visor con esquinas y objetivo), tipografía del sistema. Diseño según las capturas de `docs/design/` | Aspecto de herramienta de análisis, sobrio y con contraste AA en ambos temas; sin degradados ni hero |
 | CSP final | `default-src 'self'`, `script-src 'self'`, `style-src 'self'`, `img-src 'self' blob: data:`, `media-src 'self' blob:`, `connect-src 'self' https://*.execute-api.<región>.amazonaws.com`, `object-src 'none'`, `form-action 'none'`, `frame-ancestors 'none'` | El frontend no usa nada más: vista previa con `blob:`, jsPDF desde `'self'` (sin `eval`), PDF descargado como `blob:`. Comprobado en Chrome con la misma cabecera: cero violaciones |
 | Cajas sobre la imagen | Posición en porcentaje sobre un contenedor que mide lo mismo que la imagen mostrada; `ResizeObserver` decide si la etiqueta de cada caja cabe encima o va dentro | Las cajas siguen a la imagen al redimensionar sin recalcular coordenadas; el observador solo resuelve lo que depende de píxeles |
+| Lista de etiquetas | En escritorio, con scroll propio dentro del panel | Con 25 etiquetas, la imagen y sus cajas siguen a la vista mientras se recorre la lista |
 | Tema | `prefers-color-scheme` por defecto; el conmutador guarda la elección en `localStorage`, y `js/theme-init.js` la aplica antes de pintar | Sin parpadeo y sin scripts en línea (CSP) |
 | Subida | `XMLHttpRequest` en lugar de `fetch` | `fetch` no informa del progreso de subida |
 | Informe PDF | jsPDF cargado bajo demanda; imagen reducida a 1600 px en JPEG con las cajas dibujadas; texto limitado a Latin-1 | La página inicial no carga 400 KB que solo usa quien exporta; las fuentes estándar de PDF no cubren otros alfabetos |
 | Claves extra de `config.js` | `MIN_CONFIDENCE`, `POLL_INITIAL_DELAY_MS`, `POLL_MAX_DELAY_MS` y `DATA_RETENTION_HOURS`, además de las mínimas | El umbral aparece en la línea de estado y el PDF; el retroceso del polling y el aviso de privacidad salen de Terraform y no de constantes en el código |
 | Enlace al repositorio | URL pública de GitHub fija en el pie | No es un secreto ni un endpoint de la infraestructura |
-| Acciones de GitHub | Fijadas por SHA de commit (con la versión en un comentario): checkout v7.0.1, setup-python v7.1.0, setup-terraform v4.0.1, configure-aws-credentials v6.3.0, upload-artifact v7.0.2, download-artifact v8.0.2 | Una etiqueta se puede mover; un SHA no (cadena de suministro). Dependabot puede actualizarlas |
+| Acciones de GitHub | Fijadas por SHA de commit (con la versión en un comentario) | Una etiqueta se puede mover; un SHA no (cadena de suministro). Dependabot las mantiene al día |
 | Terraform en CI | 1.17.1 fijo en ambos workflows | Misma versión que en local; `required_version` solo marca el mínimo (1.10) |
 | Plan y apply | Jobs separados; el `tfplan` y los zip viajan como artefacto y el apply usa el plan guardado | Se despliega exactamente lo revisado y aprobado; el zip debe existir en el apply porque el plan lo referencia |
 | CI dentro del despliegue | `deploy.yml` llama a `ci.yml` (`workflow_call`) antes del plan | Un push directo a `main` también pasa las comprobaciones, sin duplicar pasos |
@@ -468,11 +514,16 @@ Puntos que la especificación del proyecto dejaba abiertos y cómo se han resuel
 | Concurrencia | `deploy-production` sin cancelar en curso; el CI de PR cancela ejecuciones antiguas | Nunca dos `apply` a la vez ni un `apply` interrumpido |
 | Variables en scripts | `vars.*` pasan por `env`, no se interpolan en `run:` | Evita la inyección de expresiones en los scripts |
 
+</details>
+
 ---
 
-## Origen del proyecto
+## 🧬 Origen del proyecto
 
-Es la evolución de un ejercicio de aprendizaje (Terraform + script de despliegue en bash + frontend servido en local). Conserva la idea de la arquitectura, pero **se ha reescrito desde cero** —Lambdas, Terraform y frontend— para corregir los problemas de seguridad, coste y robustez del original:
+Es la evolución de un ejercicio de aprendizaje (Terraform + script de despliegue en bash + frontend servido en local). Conserva la idea de la arquitectura, pero **se ha reescrito desde cero** —Lambdas, Terraform y frontend— para corregir los problemas de seguridad, coste y robustez del original.
+
+<details>
+<summary>Qué cambia respecto al ejercicio original</summary>
 
 | Ejercicio original | Este repositorio |
 |---|---|
@@ -490,8 +541,28 @@ Es la evolución de un ejercicio de aprendizaje (Terraform + script de despliegu
 | Estado local, lock file ignorado | Estado remoto en S3 con bloqueo nativo; lock file versionado |
 | Log groups creados por Lambda, sin retención | Log groups en Terraform con retención |
 
+</details>
+
 ---
 
-## Licencia
+## 🧱 Stack
+
+**Infraestructura:** Terraform · AWS (Lambda, API Gateway, S3, SNS, Rekognition, CloudFront, IAM, CloudWatch Logs)
+**Backend:** Python 3.12 · boto3 · pytest
+**Frontend:** HTML · CSS · JavaScript (módulos ES) · jsPDF
+**CI/CD:** GitHub Actions · OIDC (sin credenciales estáticas) · Dependabot
+
+---
+
+## 📫 Más información
+
+- [GUIA-manual-referencia.md](GUIA-manual-referencia.md) — cómo montar la misma arquitectura a mano en AWS (consola y CLI), paso a paso.
+- [infrastructure/README.md](infrastructure/README.md) — referencia técnica de la infraestructura y del orden de despliegue.
+- [samples/README.md](samples/README.md) — qué archivos de prueba usar y cómo preparar un vídeo H.264 compatible.
+- [frontend/vendor/jspdf/README.md](frontend/vendor/jspdf/README.md) — versión, hashes y licencia de jsPDF.
+
+---
+
+## 📄 Licencia
 
 [MIT](LICENSE). Proyecto educativo y de portfolio.
